@@ -1,0 +1,18 @@
+{
+  "name": "dont-explode",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A first-person hot-potato parkour game.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js && node --check public/client.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "socket.io": "^4.8.1",
+    "three": "^0.172.0"
+  }
+}

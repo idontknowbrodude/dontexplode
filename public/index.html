@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#141518">
+    <title>DON'T EXPLODE! — Pass it. Parkour. Don't explode.</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main id="app">
+      <section id="home-screen" class="screen home-screen">
+        <div class="topbar">
+          <a class="wordmark" href="#" aria-label="Don't Explode home"><span class="logo-bomb">●</span> DON'T <span>EXPLODE!</span></a>
+          <div class="account-area">
+            <span id="account-label" class="account-label">PLAY AS GUEST</span>
+            <button id="account-button" class="button button-outline button-small">LOG IN</button>
+            <button id="logout-button" class="button button-outline button-small hidden">LOG OUT</button>
+          </div>
+        </div>
+
+        <div class="hero-layout">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="live-dot"></span> A VERY BAD GAME OF HOT POTATO</div>
+            <h1>PASS IT.<br><span>PARKOUR.</span><br>DON'T EXPLODE.</h1>
+            <p class="intro">One bomb. One tiny maze. A whole lot of bad decisions. Run, jump, pass the boom — and try not to be holding it when the buzzer hits.</p>
+            <div class="hero-actions">
+              <button id="solo-button" class="button button-primary"><span>▶</span> PLAY SOLO <span class="button-note">VS BOTS</span></button>
+              <button id="multi-button" class="button button-secondary"><span>↗</span> PLAY MULTIPLAYER</button>
+            </div>
+            <label class="map-picker" for="map-select">YOUR ARENA <select id="map-select"><option value="maze">THE BACKROOMS</option><option value="office">OFFICE AFTER HOURS</option></select></label>
+            <button id="tutorial-open" class="text-button">NEW HERE? TAKE THE 30-SECOND TOUR <span>↗</span></button>
+            <div class="key-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SPACE</kbd> JUMP</span><span><kbd>MOUSE</kbd> LOOK</span></div>
+          </div>
+
+          <div class="hero-art" aria-label="Cartoon bomb character illustration">
+            <div class="art-orbit orbit-one"></div>
+            <div class="art-orbit orbit-two"></div>
+            <div class="art-spark spark-one">✳</div><div class="art-spark spark-two">✦</div><div class="art-spark spark-three">✳</div>
+            <div class="art-sticker">PASS<br>OR BOOM</div>
+            <div class="character-stage">
+              <div class="shadow-blob"></div>
+              <div class="mascot-body"><div class="mascot-arm arm-left"></div><div class="mascot-arm arm-right"></div><div class="mascot-leg leg-left"></div><div class="mascot-leg leg-right"></div><div class="eye eye-left"><i></i></div><div class="eye eye-right"><i></i></div><div class="mouth"></div><div class="mascot-bomb"><span></span></div></div>
+            </div>
+            <div class="art-caption"><span class="caption-dot"></span> DAVE, PROBABLY</div>
+          </div>
+        </div>
+
+        <div class="bottom-strip">
+          <span>SMALL MAPS. BIG PANIC.</span><span>NO ELIMINATIONS, JUST VIBES.</span><span>FREE TO PLAY. FREE TO FAIL.</span>
+        </div>
+        <div class="home-footer"><span>DON'T EXPLODE! <i>v0.1.0</i></span><span>MADE FOR QUESTIONABLE DECISIONS</span></div>
+      </section>
+
+      <section id="customize-screen" class="screen sub-screen hidden">
+        <header class="sub-header"><button class="back-button" data-screen="home">← BACK</button><span class="wordmark">PLAYER <span>STUDIO</span></span><span id="custom-user" class="account-label"></span></header>
+        <div class="custom-layout">
+          <div class="custom-copy"><div class="eyebrow">YOUR VERY OWN PANIC MACHINE</div><h2>LOOK GOOD.<br><span>RUN BAD.</span></h2><p>Pick your look. All styles are free — because exploding is already expensive enough.</p>
+            <div class="look-options" role="group" aria-label="Choose character color">
+              <button class="look-option selected" data-look="mint"><span class="swatch mint"></span><span>MINT CONDITION</span><small>Cool under pressure-ish</small></button>
+              <button class="look-option" data-look="coral"><span class="swatch coral"></span><span>HOT MESS</span><small>Matching the bomb</small></button>
+              <button class="look-option" data-look="violet"><span class="swatch violet"></span><span>CHAOS PURPLE</span><small>Strategically confusing</small></button>
+              <button class="look-option" data-look="sunshine"><span class="swatch sunshine"></span><span>YELLOW BELLY</span><small>At least you're honest</small></button>
+              <button class="look-option" data-look="sky"><span class="swatch sky"></span><span>BLUE RUNNER</span><small>Fast-ish. Probably.</small></button>
+            </div>
+            <button id="save-look" class="button button-primary">SAVE MY LOOK <span>↗</span></button>
+          </div>
+          <div class="custom-preview"><div class="preview-label">LIVE PREVIEW <span>●</span></div><div class="preview-grid"></div><div id="preview-character" class="preview-character look-mint"><div class="preview-eye eye-left"><i></i></div><div class="preview-eye eye-right"><i></i></div><div class="preview-mouth"></div><div class="preview-badge">YOU</div></div><div class="preview-shadow"></div><div class="preview-floor"></div><div class="preview-name">YOUR CHARACTER <span>← THAT'S YOU</span></div></div>
+        </div>
+      </section>
+
+      <section id="game-screen" class="screen game-screen hidden">
+        <div id="game-world"></div>
+        <div class="game-top"><button id="leave-game" class="game-leave">← LEAVE ROUND</button><div class="game-map-label"><span class="live-dot"></span><span id="map-name">THE BACKROOMS</span><i>•</i><span id="room-label">SOLO RUN</span></div><div class="round-label">ROUND <b id="round-number">01</b></div></div>
+        <div id="bomb-hud" class="bomb-hud"><span class="bomb-icon">●</span><div><b>YOU HAVE THE BOOM</b><small>PASS IT BEFORE THE BEEP</small></div><span class="bomb-light"></span></div>
+        <div class="timer-hud"><span>TIME TO BOOM</span><b id="timer-value">18</b></div>
+        <div class="crosshair"><i></i><i></i></div>
+        <div id="game-message" class="game-message">LOADING THE PANIC ROOM...</div>
+        <div class="game-controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SPACE</kbd> JUMP</span><span><kbd>1</kbd> WAVE</span><span><kbd>2</kbd> DANCE</span><span><kbd>ESC</kbd> PAUSE</span></div>
+        <div id="tutorial-card" class="tutorial-card hidden"><button id="tutorial-close" aria-label="Close tutorial">×</button><span class="tutorial-step">YOUR CRASH COURSE · 1/3</span><h3>Meet your new problem.</h3><p>The red blinking bomb is in your hands. That little beep? It's a countdown, and it gets faster as the boom gets closer.</p><button id="tutorial-next" class="button button-primary">GOT IT <span>→</span></button></div>
+        <div id="emote-toast" class="emote-toast hidden"></div>
+        <div id="explosion-overlay" class="explosion-overlay hidden"><i class="cartoon-splat splat-one"></i><i class="cartoon-splat splat-two"></i><i class="cartoon-splat splat-three"></i><div class="explosion-burst">POOF!</div><p>YOU GOT BOOMED</p><span>Cartoon physics. Zero hard feelings.</span></div>
+        <div id="pause-overlay" class="pause-overlay hidden"><div class="pause-card"><span class="eyebrow">TAKE A BREATHER</span><h2>PAUSED</h2><p>You're safe. The bomb is... not.</p><button id="resume-button" class="button button-primary">BACK TO THE PANIC</button><button id="pause-leave" class="pause-leave">LEAVE THIS ROUND</button></div></div>
+      </section>
+    </main>
+
+    <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <div class="modal-card"><button id="auth-close" class="modal-close" aria-label="Close">×</button><div class="eyebrow">GOOD TO HAVE YOU</div><h2 id="auth-title">JOIN THE<br><span>BLAST ZONE.</span></h2><p id="auth-description">Make an account to find friends and keep your look.</p>
+        <div class="auth-tabs"><button id="login-tab" class="auth-tab active">LOG IN</button><button id="register-tab" class="auth-tab">CREATE ACCOUNT</button></div>
+        <form id="auth-form"><label for="email-input">EMAIL ADDRESS</label><input id="email-input" type="email" autocomplete="email" placeholder="you@somewhere.com" required maxlength="254"><label for="password-input">PASSWORD</label><input id="password-input" type="password" autocomplete="current-password" placeholder="At least 8 characters" required minlength="8" maxlength="128"><p id="auth-error" class="form-error" aria-live="polite"></p><button id="auth-submit" class="button button-primary button-wide">LET ME IN <span>↗</span></button></form>
+        <small class="privacy-note">Your password is safely hashed. We never send it to other players.</small>
+      </div>
+    </div>
+    <div id="toast" class="toast hidden" aria-live="polite"></div>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>
