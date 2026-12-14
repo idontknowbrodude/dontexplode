@@ -79,7 +79,20 @@
         <div class="timer-hud"><span>TIME TO BOOM</span><b id="timer-value">18</b></div>
         <div class="crosshair"><i></i><i></i></div>
         <div id="game-message" class="game-message">LOADING THE PANIC ROOM...</div>
-        <div class="game-controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SPACE</kbd> JUMP</span><span><kbd>SHIFT</kbd> SPRINT</span><span><kbd>1</kbd> WAVE</span><span><kbd>2</kbd> DANCE</span><span><kbd>ESC</kbd> PAUSE</span></div>
+        <div class="game-controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SPACE</kbd> JUMP</span><span><kbd>SHIFT</kbd> SPRINT</span><span><kbd>1</kbd> WAVE</span><span><kbd>2</kbd> DANCE</span><span><kbd>V</kbd> FREE MOUSE</span><span><kbd>ESC</kbd> PAUSE</span></div>
+        <div id="lobby-overlay" class="lobby-overlay hidden">
+          <div class="lobby-panel">
+            <div class="lobby-kicker"><span class="live-dot"></span> STAGING BAY <span id="lobby-map-label">THE BACKROOMS</span></div>
+            <h2>ROUND <span>LOBBY</span></h2>
+            <p id="lobby-description">Catch your breath. Nobody has the bomb yet.</p>
+            <div class="lobby-roster-heading">IN THE ROOM <span id="lobby-player-count">0 PLAYERS</span></div>
+            <div id="lobby-roster" class="lobby-roster"></div>
+            <button id="lobby-start" class="button button-primary lobby-start">START ROUND <span>▶</span></button>
+            <small id="lobby-hint">The bomb holder is chosen at random when the round starts.</small>
+            <button id="lobby-leave" class="lobby-leave">BACK TO MAIN MENU</button>
+          </div>
+        </div>
+        <div id="mouse-free-hint" class="mouse-free-hint hidden">MOUSE FREE <span>V TO LOCK</span></div>
         <div id="tutorial-card" class="tutorial-card hidden"><button id="tutorial-close" aria-label="Close tutorial">×</button><span class="tutorial-step">YOUR CRASH COURSE · 1/3</span><h3>Meet your new problem.</h3><p>The red blinking bomb is in your hands. That little beep? It's a countdown, and it gets faster as the boom gets closer.</p><button id="tutorial-next" class="button button-primary">GOT IT <span>→</span></button></div>
         <div id="emote-toast" class="emote-toast hidden"></div>
         <div id="explosion-overlay" class="explosion-overlay hidden"><i class="cartoon-splat splat-one"></i><i class="cartoon-splat splat-two"></i><i class="cartoon-splat splat-three"></i><div class="explosion-burst">POOF!</div><p>YOU GOT BOOMED</p><span>Cartoon physics. Zero hard feelings.</span></div>

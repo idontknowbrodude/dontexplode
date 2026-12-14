@@ -8,6 +8,7 @@ const state = {
   selectedLook: "mint",
   currentScreen: "home",
   gameMode: "solo",
+  gameStatus: "lobby",
   pendingGameMode: null,
   gameGeneration: 0,
   map: "maze",
@@ -20,10 +21,12 @@ const state = {
   world: null,
   player: null,
   remotePlayers: new Map(),
+  multiplayerNpcs: new Map(),
+  localAvatar: null,
   npcs: [],
   lights: [],
   keys: new Set(),
-  yaw: Math.PI / 2,
+  yaw: -Math.PI / 2,
   pitch: 0,
   velocityY: 0,
   velocityX: 0,
@@ -36,7 +39,7 @@ const state = {
   viewmodel: null,
   currentFov: 76,
   onGround: true,
-  bombHolder: "self",
+  bombHolder: null,
   timeLeft: 21,
   round: 1,
   lastTick: 0,
@@ -46,6 +49,10 @@ const state = {
   running: false,
   paused: false,
   exploding: false,
+  roundResolving: false,
+  cameraMode: "first-person",
+  mouseFree: false,
+  ragdoll: null,
   previousBombHolder: null,
   lastWallHit: 0
 };
@@ -95,11 +102,12 @@ function toast(message) {
 }
 
 function updateEmoteAnimations(delta, timestamp) {
-  const avatars = [...state.remotePlayers.values(), ...state.npcs];
+  const avatars = [...state.remotePlayers.values(), ...state.multiplayerNpcs.values(), ...state.npcs];
+  if (state.localAvatar?.visible) avatars.push(state.localAvatar);
   avatars.forEach((avatar) => {
     if (avatar.userData.targetPosition) {
       const target = avatar.userData.targetPosition;
-      const distance = Math.hypot(target.x - avatar.position.x, target.z - avatar.position.z);
+      const distance = Math.hypot(target.x - avatar.position.x, target.y - avatar.position.y, target.z - avatar.position.z);
       avatar.userData.moveTarget = Math.min(1, distance * 1.8);
       const blend = 1 - Math.exp(-13 * delta);
       avatar.position.lerp(target, blend);
@@ -108,6 +116,16 @@ function updateEmoteAnimations(delta, timestamp) {
         Math.cos(avatar.userData.targetYaw - avatar.rotation.y)
       );
       avatar.rotation.y += angleDelta * blend;
+    }
+    if (avatar.userData.ragdoll) {
+      avatar.rotation.z = Math.sin(timestamp * .012 + avatar.position.x) * .38;
+      avatar.rotation.x = Math.cos(timestamp * .01 + avatar.position.z) * .3;
+      avatar.userData.torso.rotation.x = Math.sin(timestamp * .015) * .3;
+      avatar.userData.leftArm.rotation.z = -.8 + Math.sin(timestamp * .016) * .55;
+      avatar.userData.rightArm.rotation.z = .8 + Math.cos(timestamp * .014) * .55;
+      avatar.userData.leftLeg.rotation.x = -.35 + Math.sin(timestamp * .013) * .35;
+      avatar.userData.rightLeg.rotation.x = .35 + Math.cos(timestamp * .017) * .35;
+      return;
     }
 
     const active = avatar.userData.emote === "wave" || avatar.userData.emote === "dance";
@@ -196,43 +214,115 @@ async function startGame(mode, { tutorial = false } = {}) {
   }
   state.pendingGameMode = null;
   state.gameMode = mode;
+  state.gameStatus = "lobby";
   state.gameGeneration += 1;
   const generation = state.gameGeneration;
   state.map = selectedMap();
   state.tutorial = tutorial;
   state.tutorialStep = 0;
-  state.bombHolder = "self";
-  state.timeLeft = 21;
+  state.bombHolder = null;
+  state.timeLeft = 0;
   state.exploding = false;
+  state.roundResolving = false;
+  state.cameraMode = "first-person";
+  state.mouseFree = false;
+  state.ragdoll = null;
   state.lastWallHit = 0;
-  state.round = 1;
+  state.round = 0;
   state.running = true;
   state.paused = false;
+  state.lastTick = 0;
   ensureAudio();
   state.remotePlayers.clear();
+  state.multiplayerNpcs.clear();
   $("#map-name").textContent = state.map === "office" ? "OFFICE AFTER HOURS" : "THE BACKROOMS";
-  $("#room-label").textContent = mode === "multi" ? "FINDING A ROUND..." : "SOLO RUN";
-  $("#round-number").textContent = "01";
+  $("#room-label").textContent = mode === "multi" ? "WAITING FOR ROUND" : "SOLO LOBBY";
+  $("#round-number").textContent = "--";
   $("#explosion-overlay").classList.add("hidden");
   $("#pause-overlay").classList.add("hidden");
-  $("#bomb-hud").classList.remove("not-holder");
-  $("#game-message").textContent = "CLICK TO LOCK IN · THEN DON'T GET BOOMED";
-  if (state.tutorial) showTutorialStep();
-  else $("#tutorial-card").classList.add("hidden");
+  $("#bomb-hud").classList.add("not-holder");
+  $("#mouse-free-hint").classList.add("hidden");
+  $("#game-message").textContent = "WAITING FOR THE ROUND TO START";
+  $("#lobby-overlay").classList.remove("hidden");
+  $("#lobby-start").disabled = false;
+  $("#lobby-start").innerHTML = "START ROUND <span>▶</span>";
+  $("#lobby-map-label").textContent = state.map === "office" ? "OFFICE AFTER HOURS" : "THE BACKROOMS";
+  $("#lobby-description").textContent = mode === "multi"
+    ? "Everyone's safe here. Start when your crew is ready."
+    : "Take a breath. The bomb hasn't been handed out yet.";
+  $("#lobby-hint").textContent = mode === "multi"
+    ? "Any player can start the round. The bomb holder is chosen at random."
+    : "The bomb holder is chosen at random when you start.";
+  $("#lobby-start").classList.toggle("hidden", mode === "multi");
+  $("#lobby-leave").textContent = "BACK TO MAIN MENU";
+  $("#tutorial-card").classList.add("hidden");
   setScreen("game");
   createWorld();
+  state.localAvatar = createAvatar(state.user?.character || "mint", state.user?.email?.split("@")[0] || "YOU");
+  state.localAvatar.visible = false;
+  state.localAvatar.userData.isLocal = true;
+  state.localAvatar.userData.targetPosition = state.localAvatar.position.clone();
+  state.localAvatar.userData.targetYaw = state.yaw;
+  state.scene.add(state.localAvatar);
   if (mode === "multi") connectMultiplayer();
-  else spawnNPCs();
+  else {
+    spawnNPCs();
+    renderLobbyRoster([
+      { id: "self", name: state.user?.email?.split("@")[0] || "YOU", character: state.user?.character || "mint", local: true },
+      ...state.npcs.map((npc, index) => ({ id: `npc-${index}`, name: npc.userData.name, character: ["coral", "violet", "sunshine", "sky"][index], npc: true }))
+    ]);
+  }
   requestAnimationFrame((timestamp) => gameFrame(timestamp, generation));
   $("#game-world").addEventListener("click", requestPointerLock);
-  setTimeout(requestPointerLock, 100);
 }
 
 function requestPointerLock() {
-  if (state.running && !state.paused && document.pointerLockElement !== $("#game-world")) {
+  if (state.running && state.gameStatus === "playing" && !state.paused && !state.mouseFree && document.pointerLockElement !== $("#game-world")) {
+    state.mouseFree = false;
+    $("#mouse-free-hint").classList.add("hidden");
     ensureAudio();
     $("#game-world").requestPointerLock?.();
   }
+}
+
+function renderLobbyRoster(entries = []) {
+  const roster = $("#lobby-roster");
+  roster.replaceChildren();
+  entries.forEach((entry) => {
+    const item = document.createElement("div");
+    item.className = "lobby-roster-item";
+    const dot = document.createElement("i");
+    dot.style.backgroundColor = `#${(LOOK_COLORS[entry.character] || LOOK_COLORS.mint).toString(16).padStart(6, "0")}`;
+    dot.setAttribute("aria-hidden", "true");
+    const name = document.createElement("b");
+    name.textContent = entry.name || "PLAYER";
+    const type = document.createElement("small");
+    type.textContent = entry.local ? "YOU" : entry.npc ? "NPC" : "PLAYER";
+    item.append(dot, name, type);
+    roster.append(item);
+  });
+  $("#lobby-player-count").textContent = `${entries.length} ${entries.length === 1 ? "PLAYER" : "PLAYERS"}`;
+}
+
+function beginRound() {
+  if (state.gameStatus !== "lobby") return;
+  if (state.gameMode === "multi") {
+    $("#lobby-start").disabled = true;
+    $("#lobby-start").textContent = "STARTING...";
+    state.socket?.emit("game:start");
+    return;
+  }
+  state.round += 1;
+  state.gameStatus = "playing";
+  state.timeLeft = 19 + Math.random() * 8;
+  const possibleHolders = ["self", ...state.npcs.map((_, index) => `npc-${index}`)];
+  state.bombHolder = possibleHolders[Math.floor(Math.random() * possibleHolders.length)];
+  $("#round-number").textContent = String(state.round).padStart(2, "0");
+  $("#lobby-overlay").classList.add("hidden");
+  $("#game-message").textContent = "CLICK TO LOCK IN · THEN DON'T GET BOOMED";
+  updateBombUI();
+  if (state.tutorial) showTutorialStep();
+  ensureAudio();
 }
 
 function ensureAudio() {
@@ -250,7 +340,7 @@ function connectMultiplayer() {
   socket.on("connect", () => {
     socket.emit("queue:join", { map: state.map }, (result) => {
       $("#room-label").textContent = `ROOM ${result.roomId}`;
-      $("#game-message").textContent = "FIND THE BOMB HOLDER. GET CLOSE TO PASS IT.";
+      $("#game-message").textContent = "WAITING IN THE LOBBY. NO ONE HAS THE BOMB YET.";
     });
   });
   socket.on("connect_error", () => {
@@ -258,19 +348,41 @@ function connectMultiplayer() {
   });
   socket.on("game:joined", ({ roomId, spawn }) => {
     $("#room-label").textContent = `ROOM ${roomId}`;
-    if (spawn && state.camera) state.camera.position.set(spawn.x, 1.63, spawn.z);
+    if (spawn && state.camera) {
+      state.camera.position.set(spawn.x, 1.63, spawn.z);
+      state.localAvatar?.position.set(spawn.x, 0, spawn.z);
+      if (state.localAvatar?.userData.targetPosition) state.localAvatar.userData.targetPosition.set(spawn.x, 0, spawn.z);
+    }
   });
   socket.on("game:state", (gameState) => {
     state.timeLeft = gameState.secondsLeft;
-    state.round = gameState.round || state.round;
+    state.gameStatus = gameState.status || state.gameStatus;
+    state.round = gameState.round || 0;
     $("#round-number").textContent = String(state.round).padStart(2, "0");
-    if (gameState.holderId !== state.bombHolder) {
-      state.previousBombHolder = state.bombHolder;
-      state.bombHolder = gameState.holderId;
+    state.previousBombHolder = state.bombHolder;
+    state.bombHolder = gameState.holderId === socket.id ? "self" : gameState.holderId;
+    if (state.gameStatus === "playing") {
+      $("#lobby-overlay").classList.add("hidden");
+      $("#game-message").textContent = document.pointerLockElement === $("#game-world")
+        ? "FIND THE BOMB HOLDER. GET CLOSE TO PASS IT."
+        : state.mouseFree ? "PRESS V TO LOCK YOUR MOUSE" : "CLICK THE GAME TO LOCK YOUR MOUSE AND PLAY";
+    } else {
+      $("#lobby-overlay").classList.remove("hidden");
+      $("#lobby-start").classList.toggle("hidden", state.gameMode === "multi" && !gameState.players?.some((player) => player.id === socket.id));
+      $("#lobby-start").disabled = false;
+      $("#lobby-start").innerHTML = "START ROUND <span>▶</span>";
+      $("#game-message").textContent = "WAITING IN THE LOBBY. NO ONE HAS THE BOMB YET.";
     }
-    if (state.player) state.player.userData.serverHolder = gameState.holderId;
     updateBombUI();
-    updateRemotePlayers(gameState.players);
+    updateRemotePlayers(gameState.players, gameState.npcs);
+    const lobbyEntries = [
+      ...(gameState.players || []).map((player) => ({
+        ...player,
+        local: player.id === socket.id
+      })),
+      ...(gameState.npcs || []).map((npc) => ({ ...npc, npc: true }))
+    ];
+    if (state.gameStatus === "lobby") renderLobbyRoster(lobbyEntries);
   });
   socket.on("game:pass", ({ holderId }) => {
     const newHolder = holderId === socket.id ? "self" : holderId;
@@ -279,13 +391,21 @@ function connectMultiplayer() {
     toast(newHolder === "self" ? "OH NO, YOU'VE GOT THE BOOM!" : "NICE PASS. YOU'RE IN THE CLEAR (FOR NOW).");
     beep(700, 0.08);
   });
-  socket.on("game:round", ({ round }) => {
+  socket.on("game:round", ({ round, holderId }) => {
     state.round = round;
+    state.gameStatus = "playing";
+    state.bombHolder = holderId === socket.id ? "self" : holderId;
+    $("#lobby-overlay").classList.add("hidden");
     $("#round-number").textContent = String(round).padStart(2, "0");
+    $("#game-message").textContent = "CLICK THE GAME TO LOCK YOUR MOUSE AND PLAY";
+    if (state.tutorial) showTutorialStep();
   });
-  socket.on("game:explosion", ({ holderId }) => {
-    if (holderId === socket.id) showExplosion();
-    else animateAvatarExplosion(state.remotePlayers.get(holderId));
+  socket.on("game:ragdoll", ({ entityId }) => {
+    const avatar = entityId === socket.id ? state.localAvatar : state.remotePlayers.get(entityId) || state.multiplayerNpcs.get(entityId);
+    if (avatar) beginRagdoll(avatar, entityId === socket.id);
+  });
+  socket.on("game:ragdoll-end", ({ entityId, spawn }) => {
+    if (entityId === socket.id) finishLocalRagdoll(spawn);
   });
 }
 
@@ -315,7 +435,7 @@ function createWorld() {
   buildMap();
   state.player = state.camera;
   state.player.position.set(-20, 1.63, -20);
-  state.yaw = Math.PI / 2;
+  state.yaw = -Math.PI / 2;
   state.pitch = 0;
   state.camera.rotation.set(0, state.yaw, 0);
   state.velocityY = 0;
@@ -554,9 +674,25 @@ function buildHeldBomb() {
     sleeve.position.set(side * .29, -.51, -.55);
     sleeve.rotation.x = -.35;
     sleeve.rotation.z = side * -.16;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(.087, .09, .07, 12), sleeveMaterial);
+    cuff.position.set(side * .235, -.34, -.73);
+    cuff.rotation.x = -.34;
+    cuff.rotation.z = side * -.12;
     const hand = new THREE.Mesh(new THREE.SphereGeometry(.105, 12, 10), skinMaterial);
     hand.position.set(side * .2, -.31, -.81);
-    group.add(sleeve, hand);
+    hand.scale.set(.9, .8, 1.15);
+    group.add(sleeve, cuff, hand);
+    for (let finger = 0; finger < 4; finger++) {
+      const offset = (finger - 1.5) * .047;
+      const segment = new THREE.Mesh(new THREE.CapsuleGeometry(.022, .075, 3, 6), skinMaterial);
+      segment.position.set(side * .2 + offset, -.37, -.91 - (finger === 1 || finger === 2 ? .015 : 0));
+      segment.rotation.x = -.3;
+      group.add(segment);
+    }
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(.025, .07, 3, 6), skinMaterial);
+    thumb.position.set(side * .31, -.31, -.88);
+    thumb.rotation.set(-.7, 0, side * -.7);
+    group.add(thumb);
   });
   const shell = new THREE.Mesh(new THREE.SphereGeometry(.18, 20, 16), new THREE.MeshStandardMaterial({ color: 0x303235, metalness: .62, roughness: .3 }));
   const cap = new THREE.Mesh(new THREE.CylinderGeometry(.043, .055, .08, 12), new THREE.MeshStandardMaterial({ color: 0xd8d1b3, metalness: .45, roughness: .4 }));
@@ -576,18 +712,91 @@ function buildHeldBomb() {
 }
 
 function spawnNPCs() {
-  const open = state.world.open.filter((cell) => !(cell.x < -15 && cell.z < -15));
+  const open = state.world.open.filter((cell) => Math.hypot(cell.x + 20, cell.z + 20) > 5);
+  const chosen = [];
   for (let i = 0; i < 4; i++) {
-    const cell = open[Math.floor(Math.random() * open.length)];
+    const candidates = open.filter((cell) => chosen.every((other) => Math.hypot(cell.x - other.x, cell.z - other.z) > 4));
+    const cell = candidates[Math.floor(Math.random() * candidates.length)] || open[i];
+    if (!cell) continue;
+    chosen.push(cell);
     const npc = createAvatar(["coral", "violet", "sunshine", "sky"][i], ["BOT BEAN", "MAYHEM", "WIGGLES", "BEEP"][i]);
     npc.position.set(cell.x, 0, cell.z);
-    npc.userData.direction = Math.random() * Math.PI * 2;
-    npc.userData.changeAt = performance.now() + Math.random() * 3000;
+    npc.userData.direction = 0;
+    npc.userData.nextWanderAt = 0;
+    npc.userData.nextPathAt = 0;
+    npc.userData.nextChatterAt = performance.now() + 2500 + Math.random() * 4500;
+    npc.userData.pathTarget = null;
+    npc.userData.vx = 0;
+    npc.userData.vz = 0;
     npc.userData.isNpc = true;
     npc.userData.name = ["BOT BEAN", "MAYHEM", "WIGGLES", "BEEP"][i];
+    npc.userData.spawnX = cell.x;
+    npc.userData.spawnZ = cell.z;
     state.scene.add(npc);
     state.npcs.push(npc);
   }
+}
+
+const SOLO_NPC_LINES = [
+  "I have a plan. It is mostly running.",
+  "This maze has terrible vibes.",
+  "I was promised snacks in the lobby.",
+  "If I stand still, maybe the bomb forgets me.",
+  "My knees are mostly decorative.",
+  "That was not the exit. Again."
+];
+
+function localWalkable(row, column) {
+  const map = MAPS[state.map];
+  if (row < 0 || column < 0 || row >= map.length || column >= map[row].length || map[row][column] === "#") return false;
+  return state.map !== "office" || (row + column) % 4 !== 1;
+}
+
+function findLocalWaypoint(x, z, targetX, targetZ) {
+  const map = MAPS[state.map];
+  const toCell = (value) => Math.max(0, Math.min(map.length - 1, Math.floor((value + 26) / 4)));
+  const nearestOpen = (row, column) => {
+    let best = null;
+    let distance = Infinity;
+    for (let r = 0; r < map.length; r++) {
+      for (let c = 0; c < map[r].length; c++) {
+        if (!localWalkable(r, c)) continue;
+        const score = (r - row) ** 2 + (c - column) ** 2;
+        if (score < distance) {
+          best = { row: r, column: c };
+          distance = score;
+        }
+      }
+    }
+    return best;
+  };
+  let start = { row: toCell(z), column: toCell(x) };
+  let goal = { row: toCell(targetZ), column: toCell(targetX) };
+  if (!localWalkable(start.row, start.column)) start = nearestOpen(start.row, start.column);
+  if (!localWalkable(goal.row, goal.column)) goal = nearestOpen(goal.row, goal.column);
+  const key = (cell) => `${cell.row},${cell.column}`;
+  const startKey = key(start);
+  const goalKey = key(goal);
+  if (startKey === goalKey) return { x: targetX, z: targetZ };
+  const queue = [start];
+  const previous = new Map([[startKey, null]]);
+  for (let cursor = 0; cursor < queue.length && !previous.has(goalKey); cursor++) {
+    const current = queue[cursor];
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = { row: current.row + dr, column: current.column + dc };
+      const nextKey = key(next);
+      if (!localWalkable(next.row, next.column) || previous.has(nextKey)) continue;
+      previous.set(nextKey, key(current));
+      queue.push(next);
+    }
+  }
+  if (!previous.has(goalKey)) return { x, z };
+  let step = goal;
+  while (previous.get(key(step)) !== startKey && previous.get(key(step)) !== null) {
+    const [row, column] = previous.get(key(step)).split(",").map(Number);
+    step = { row, column };
+  }
+  return { x: step.column * 4 - 24, z: step.row * 4 - 24 };
 }
 
 function createAvatar(color, name) {
@@ -704,9 +913,23 @@ function createAvatar(color, name) {
   bombProp.visible = false;
   group.add(bombProp);
   group.userData.bombProp = bombProp;
+  group.userData.bombLed = bombLight;
   const badge = makeNameBadge(name);
   badge.position.set(0, 2.22, 0);
   group.add(badge);
+  const speechCanvas = document.createElement("canvas");
+  speechCanvas.width = 512;
+  speechCanvas.height = 144;
+  const speechTexture = new THREE.CanvasTexture(speechCanvas);
+  const speechBubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: speechTexture, transparent: true }));
+  speechBubble.scale.set(2.35, .66, 1);
+  speechBubble.position.set(0, 2.72, 0);
+  speechBubble.visible = false;
+  group.add(speechBubble);
+  group.userData.speechCanvas = speechCanvas;
+  group.userData.speechTexture = speechTexture;
+  group.userData.speechBubble = speechBubble;
+  group.userData.speech = null;
   group.traverse((part) => {
     if (part.isMesh) {
       part.castShadow = true;
@@ -714,6 +937,32 @@ function createAvatar(color, name) {
     }
   });
   return group;
+}
+
+function updateAvatarSpeech(avatar, text) {
+  if (!avatar?.userData.speechBubble || !text || avatar.userData.speech === text) return;
+  const canvas = avatar.userData.speechCanvas;
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "rgba(255,255,255,.94)";
+  context.beginPath();
+  context.roundRect(8, 8, 496, 116, 28);
+  context.fill();
+  context.fillStyle = "#242522";
+  context.font = "bold 28px sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(String(text).slice(0, 54), 256, 66, 460);
+  avatar.userData.speechTexture.needsUpdate = true;
+  avatar.userData.speech = text;
+  avatar.userData.speechBubble.visible = true;
+  clearTimeout(avatar.userData.speechTimeout);
+  avatar.userData.speechTimeout = setTimeout(() => {
+    if (avatar.userData.speech === text) {
+      avatar.userData.speech = null;
+      avatar.userData.speechBubble.visible = false;
+    }
+  }, 3500);
 }
 
 function makeNameBadge(name) {
@@ -733,29 +982,63 @@ function makeNameBadge(name) {
   return sprite;
 }
 
-function updateRemotePlayers(players = []) {
+function updateRemotePlayers(players = [], npcs = []) {
   if (!state.scene) return;
   const active = new Set();
   players.forEach((remote) => {
-    if (remote.id === state.socket?.id) return;
+    if (remote.id === state.socket?.id) {
+      if (state.localAvatar && remote.ragdoll) {
+        state.localAvatar.userData.targetPosition.set(remote.x, remote.y || 0, remote.z);
+        state.localAvatar.userData.targetYaw = remote.yaw;
+      }
+      return;
+    }
     active.add(remote.id);
     let avatar = state.remotePlayers.get(remote.id);
     if (!avatar) {
       avatar = createAvatar(remote.character, remote.name);
-      avatar.position.set(remote.x, 0, remote.z);
-      avatar.userData.targetPosition = new THREE.Vector3(remote.x, 0, remote.z);
-      avatar.userData.targetYaw = -remote.yaw;
+      avatar.position.set(remote.x, remote.y || 0, remote.z);
+      avatar.userData.targetPosition = new THREE.Vector3(remote.x, remote.y || 0, remote.z);
+      avatar.userData.targetYaw = remote.yaw;
       state.scene.add(avatar);
       state.remotePlayers.set(remote.id, avatar);
     }
-    avatar.userData.targetPosition.set(remote.x, 0, remote.z);
-    avatar.userData.targetYaw = -remote.yaw;
+    avatar.userData.targetPosition.set(remote.x, remote.y || 0, remote.z);
+    avatar.userData.targetYaw = remote.yaw;
     avatar.userData.emote = remote.emote;
+    avatar.userData.ragdoll = remote.ragdoll;
+    avatar.userData.bombProp.visible = state.bombHolder === remote.id;
+    updateAvatarSpeech(avatar, remote.speech);
   });
   for (const [id, avatar] of state.remotePlayers) {
     if (!active.has(id)) {
       state.scene.remove(avatar);
       state.remotePlayers.delete(id);
+    }
+  }
+  const activeNpcs = new Set();
+  npcs.forEach((npc) => {
+    activeNpcs.add(npc.id);
+    let avatar = state.multiplayerNpcs.get(npc.id);
+    if (!avatar) {
+      avatar = createAvatar(npc.character, npc.name);
+      avatar.position.set(npc.x, npc.y || 0, npc.z);
+      avatar.userData.targetPosition = new THREE.Vector3(npc.x, npc.y || 0, npc.z);
+      avatar.userData.targetYaw = npc.yaw;
+      avatar.userData.isNpc = true;
+      state.scene.add(avatar);
+      state.multiplayerNpcs.set(npc.id, avatar);
+    }
+    avatar.userData.targetPosition.set(npc.x, npc.y || 0, npc.z);
+    avatar.userData.targetYaw = npc.yaw;
+    avatar.userData.ragdoll = npc.ragdoll;
+    avatar.userData.bombProp.visible = state.bombHolder === npc.id;
+    updateAvatarSpeech(avatar, npc.speech);
+  });
+  for (const [id, avatar] of state.multiplayerNpcs) {
+    if (!activeNpcs.has(id)) {
+      state.scene.remove(avatar);
+      state.multiplayerNpcs.delete(id);
     }
   }
 }
@@ -787,20 +1070,21 @@ function wallAt(x, z, radius = .32) {
 }
 
 function triggerJump() {
-  if (!state.onGround || !state.running || state.paused) return;
+  if (!state.onGround || !state.running || state.paused || state.gameStatus !== "playing" || state.cameraMode !== "first-person" || state.roundResolving) return;
   state.velocityY = 6.7;
   state.onGround = false;
 }
 
 function updateMovement(delta) {
+  if (state.gameStatus !== "playing" || state.cameraMode !== "first-person" || state.roundResolving) return;
   const forward = Number(state.keys.has("KeyW") || state.keys.has("ArrowUp")) - Number(state.keys.has("KeyS") || state.keys.has("ArrowDown"));
   const side = Number(state.keys.has("KeyD") || state.keys.has("ArrowRight")) - Number(state.keys.has("KeyA") || state.keys.has("ArrowLeft"));
   const magnitude = Math.hypot(forward, side) || 1;
   const hasInput = forward !== 0 || side !== 0;
   const sprinting = state.keys.has("ShiftLeft") || state.keys.has("ShiftRight");
   const speed = sprinting ? 8.1 : 5.7;
-  const desiredX = (Math.sin(state.yaw) * forward + Math.cos(state.yaw) * side) / magnitude * speed;
-  const desiredZ = (-Math.cos(state.yaw) * forward + Math.sin(state.yaw) * side) / magnitude * speed;
+  const desiredX = (-Math.sin(state.yaw) * forward + Math.cos(state.yaw) * side) / magnitude * speed;
+  const desiredZ = (-Math.cos(state.yaw) * forward - Math.sin(state.yaw) * side) / magnitude * speed;
   if (hasInput) {
     const acceleration = state.onGround ? 26 : 8;
     state.velocityX += THREE.MathUtils.clamp(desiredX - state.velocityX, -acceleration * delta, acceleration * delta);
@@ -833,7 +1117,7 @@ function updateMovement(delta) {
   }
   if (hitWall && performance.now() - state.lastWallHit > 1300) {
     state.lastWallHit = performance.now();
-    if (state.gameMode === "solo" && state.bombHolder === "self") showExplosion();
+    if (state.gameMode === "solo" && state.bombHolder === "self") explodeSolo();
     if (state.gameMode === "multi" && state.bombHolder === state.socket?.id) {
       state.socket.emit("player:wall-hit", { x: state.camera.position.x, z: state.camera.position.z });
     }
@@ -876,66 +1160,128 @@ function updateMovement(delta) {
 
 function updateNPCs(delta, now) {
   if (state.gameMode !== "solo") return;
-  const playerPosition = state.camera.position;
+  const player = state.camera.position;
+  const playerEntity = { id: "self", x: player.x, z: player.z };
+  const entities = [playerEntity, ...state.npcs.map((npc, index) => ({ id: `npc-${index}`, x: npc.position.x, z: npc.position.z, npc }))];
+  const holder = entities.find((entity) => entity.id === state.bombHolder);
   state.npcs.forEach((npc, index) => {
-    if (now > npc.userData.changeAt) {
-      npc.userData.direction += (Math.random() - .5) * 2.4;
-      npc.userData.changeAt = now + 1300 + Math.random() * 2700;
+    if (npc.userData.ragdoll) return;
+    if (now >= npc.userData.nextChatterAt) {
+      updateAvatarSpeech(npc, SOLO_NPC_LINES[Math.floor(Math.random() * SOLO_NPC_LINES.length)]);
+      npc.userData.nextChatterAt = now + 7000 + Math.random() * 9000;
     }
-    const velocity = .85 + index * .12;
-    const nextX = npc.position.x + Math.sin(npc.userData.direction) * velocity * delta;
-    const nextZ = npc.position.z + Math.cos(npc.userData.direction) * velocity * delta;
-    if (wallAt(nextX, nextZ, .35)) npc.userData.direction += Math.PI * (.7 + Math.random() * .6);
-    else {
-      npc.position.x = nextX;
-      npc.position.z = nextZ;
+    if (state.gameStatus !== "playing" || state.roundResolving) {
+      npc.userData.moveTarget = 0;
+      return;
     }
-    npc.rotation.y = npc.userData.direction - Math.PI;
-    npc.userData.moveTarget = wallAt(nextX, nextZ, .35) ? 0 : .35;
-    if (Math.hypot(playerPosition.x - npc.position.x, playerPosition.z - npc.position.z) < 1.05 && now - (state.lastPassAt || 0) > 950) {
-      state.lastPassAt = now;
-      if (state.bombHolder === "self") {
-        state.bombHolder = `npc-${index}`;
-        toast(`${npc.userData.name || "A BOT"} TOOK THE BOOM. CHASE THEM!`);
-      } else if (state.bombHolder === `npc-${index}`) {
-        state.bombHolder = "self";
-        state.timeLeft = Math.max(4, state.timeLeft - 3);
-        toast("YOU SNATCHED THE BOOM. DIVE!");
+
+    let targetX;
+    let targetZ;
+    let intent = "wander";
+    if (state.bombHolder === `npc-${index}`) {
+      const target = entities
+        .filter((entity) => entity.id !== `npc-${index}` && !entity.npc?.userData.ragdoll)
+        .sort((a, b) => Math.hypot(a.x - npc.position.x, a.z - npc.position.z) - Math.hypot(b.x - npc.position.x, b.z - npc.position.z))[0];
+      if (target) {
+        targetX = target.x;
+        targetZ = target.z;
+        intent = "chase";
       }
-      updateBombUI();
+    } else if (holder && Math.hypot(holder.x - npc.position.x, holder.z - npc.position.z) < 14) {
+      const awayX = npc.position.x - holder.x;
+      const awayZ = npc.position.z - holder.z;
+      const length = Math.hypot(awayX, awayZ) || 1;
+      targetX = npc.position.x + awayX / length * 9;
+      targetZ = npc.position.z + awayZ / length * 9;
+      intent = "flee";
+    } else if (!npc.userData.pathTarget || now >= npc.userData.nextWanderAt) {
+      const destination = state.world.open[Math.floor(Math.random() * state.world.open.length)];
+      if (destination) {
+        targetX = destination.x;
+        targetZ = destination.z;
+      }
+      npc.userData.nextWanderAt = now + 3500 + Math.random() * 3500;
+      intent = "wander";
     }
-    if (state.bombHolder === `npc-${index}` && now % 5000 < 25) npc.userData.direction += (Math.random() - .5) * 2;
+
+    if (Number.isFinite(targetX) && (npc.userData.intent !== intent || now >= npc.userData.nextPathAt)) {
+      npc.userData.intent = intent;
+      npc.userData.pathTarget = findLocalWaypoint(npc.position.x, npc.position.z, targetX, targetZ);
+      npc.userData.nextPathAt = now + 550;
+    }
+    const waypoint = npc.userData.pathTarget;
+    if (!waypoint) {
+      npc.userData.moveTarget = 0;
+      return;
+    }
+    const dx = waypoint.x - npc.position.x;
+    const dz = waypoint.z - npc.position.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance < .42) {
+      npc.userData.pathTarget = null;
+      npc.userData.nextPathAt = 0;
+      return;
+    }
+    const speed = npc.userData.intent === "chase" ? 6.7 : npc.userData.intent === "flee" ? 6.2 : 2.2;
+    const vx = dx / distance * speed;
+    const vz = dz / distance * speed;
+    const acceleration = 13 * delta;
+    npc.userData.vx += THREE.MathUtils.clamp(vx - npc.userData.vx, -acceleration, acceleration);
+    npc.userData.vz += THREE.MathUtils.clamp(vz - npc.userData.vz, -acceleration, acceleration);
+    const nextX = npc.position.x + npc.userData.vx * delta;
+    const nextZ = npc.position.z + npc.userData.vz * delta;
+    if (wallAt(nextX, nextZ, .35)) {
+      if (state.bombHolder === `npc-${index}`) explodeSolo();
+      npc.userData.vx = 0;
+      npc.userData.vz = 0;
+      npc.userData.nextPathAt = 0;
+      npc.userData.pathTarget = null;
+      return;
+    }
+    npc.position.x = nextX;
+    npc.position.z = nextZ;
+    npc.rotation.y = Math.atan2(-npc.userData.vx, -npc.userData.vz);
+    npc.userData.moveTarget = .7;
   });
+
+  if (state.gameStatus !== "playing" || state.roundResolving || now - (state.lastPassAt || 0) < 850) return;
+  const carrier = entities.find((entity) => entity.id === state.bombHolder);
+  if (!carrier) return;
+  const target = entities
+    .filter((entity) => entity.id !== carrier.id && !entity.npc?.userData.ragdoll)
+    .sort((a, b) => Math.hypot(a.x - carrier.x, a.z - carrier.z) - Math.hypot(b.x - carrier.x, b.z - carrier.z))[0];
+  if (!target || Math.hypot(target.x - carrier.x, target.z - carrier.z) > 1.35) return;
+  state.lastPassAt = now;
+  state.bombHolder = target.id;
+  state.timeLeft = Math.max(4, state.timeLeft - 2.5);
+  if (target.id === "self") toast("YOU SNATCHED THE BOOM. DIVE!");
+  else if (carrier.id === "self") toast(`${target.npc?.userData.name || "A BOT"} TOOK THE BOOM. CHASE THEM!`);
+  updateBombUI();
 }
 
 function updateBombUI() {
   const isHolder = state.bombHolder === "self" || state.bombHolder === state.socket?.id;
   $("#bomb-hud").classList.toggle("not-holder", !isHolder);
-  if (state.bombMesh) state.bombMesh.visible = isHolder;
+  if (state.viewmodel) state.viewmodel.visible = isHolder && state.cameraMode === "first-person";
+  if (state.bombMesh) state.bombMesh.visible = isHolder && state.cameraMode === "first-person";
+  if (state.localAvatar?.userData.bombProp) state.localAvatar.userData.bombProp.visible = isHolder && state.cameraMode === "third-person";
   state.npcs.forEach((npc, index) => {
     if (npc.userData.bombProp) npc.userData.bombProp.visible = state.bombHolder === `npc-${index}`;
   });
   for (const [id, avatar] of state.remotePlayers) {
     if (avatar.userData.bombProp) avatar.userData.bombProp.visible = state.bombHolder === id;
   }
-  $("#game-message").textContent = isHolder ? "PASS IT TO A PLAYER. DON'T HUG A WALL." : "GET CLOSE TO THE BOMB HOLDER TO PASS IT.";
-}
-
-function animateAvatarExplosion(avatar) {
-  if (!avatar || avatar.userData.exploding) return;
-  avatar.userData.exploding = true;
-  avatar.rotation.z = .85;
-  avatar.position.y = 1.2;
-  setTimeout(() => {
-    avatar.rotation.z = 0;
-    avatar.position.y = 0;
-    avatar.userData.exploding = false;
-  }, 1250);
+  for (const [id, avatar] of state.multiplayerNpcs) {
+    if (avatar.userData.bombProp) avatar.userData.bombProp.visible = state.bombHolder === id;
+  }
+  if (state.gameStatus === "playing") {
+    $("#game-message").textContent = isHolder ? "PASS IT TO A PLAYER. DON'T HUG A WALL." : "GET CLOSE TO THE BOMB HOLDER TO PASS IT.";
+  }
 }
 
 function wallDistance() {
   const origin = state.camera.position.clone();
-  const direction = new THREE.Vector3(Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+  const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   const ray = new THREE.Raycaster(origin, direction, 0, 8);
   const hits = ray.intersectObjects(state.scene.children.filter((object) => object.isMesh && object.geometry.type === "BoxGeometry"), false);
   return hits.length ? hits[0].distance : 8;
@@ -972,20 +1318,15 @@ function playFootstep(sprinting) {
 }
 
 function updateBomb(delta, now) {
-  if (state.gameMode === "solo") {
+  if (state.gameStatus === "playing" && state.gameMode === "solo" && !state.roundResolving) {
     state.timeLeft -= delta;
     if (state.timeLeft <= 0) {
-      if (state.bombHolder === "self") showExplosion();
-      else {
-        const npcIndex = Number(state.bombHolder.replace("npc-", ""));
-        animateAvatarExplosion(state.npcs[npcIndex]);
-        state.round += 1;
-        state.timeLeft = 19 + Math.random() * 8;
-        state.bombHolder = `npc-${Math.floor(Math.random() * state.npcs.length)}`;
-        $("#round-number").textContent = String(state.round).padStart(2, "0");
-        updateBombUI();
-      }
+      explodeSolo();
     }
+  }
+  if (state.gameStatus !== "playing") {
+    $("#timer-value").textContent = "00";
+    return;
   }
   const proximity = wallDistance();
   const speedFactor = proximity < 4 ? (4 - proximity) * .12 : 0;
@@ -993,13 +1334,17 @@ function updateBomb(delta, now) {
   $(".bomb-light").style.animationDuration = `${interval}s`;
   if (now - state.lastBeep > interval * 1000) {
     state.lastBeep = now;
-    if (state.bombHolder === "self" || state.bombHolder === state.socket?.id) beep(520 + speedFactor * 160, .09);
+    if (state.bombHolder) beep(520 + speedFactor * 160, .09);
   }
   $("#timer-value").textContent = String(Math.max(0, Math.ceil(state.timeLeft))).padStart(2, "0");
   if (state.bombMesh) {
     const led = state.bombMesh.userData.led;
     if (led) led.material.color.setHex(Math.floor(now / (interval * 500)) % 2 ? 0xff3d35 : 0x7d1d1b);
   }
+  const ledColor = Math.floor(now / (interval * 500)) % 2 ? 0xff3d35 : 0x7d1d1b;
+  [...state.npcs, ...state.remotePlayers.values(), ...state.multiplayerNpcs.values()].forEach((avatar) => {
+    if (avatar.userData.bombLed) avatar.userData.bombLed.material.color.setHex(ledColor);
+  });
 }
 
 function gameFrame(timestamp, generation) {
@@ -1011,12 +1356,14 @@ function gameFrame(timestamp, generation) {
     updateMovement(delta);
     updateNPCs(delta, timestamp);
     updateBomb(delta, timestamp);
+    updateRagdolls(delta, timestamp);
+    updateThirdPersonCamera(delta);
     updateEmoteAnimations(delta, timestamp);
     state.lights.forEach(({ light, intensity, phase, flicker }) => {
       const shimmer = flicker ? Math.sin(timestamp * .0032 + phase) * .045 : Math.sin(timestamp * .001 + phase) * .012;
       light.intensity = intensity * (1 + shimmer);
     });
-    if (state.gameMode === "multi" && state.socket?.connected && timestamp - state.lastUpdate > 90) {
+    if (state.gameMode === "multi" && state.gameStatus === "playing" && state.cameraMode === "first-person" && state.socket?.connected && timestamp - state.lastUpdate > 90) {
       state.lastUpdate = timestamp;
       state.socket.emit("player:update", {
         x: state.camera.position.x,
@@ -1029,16 +1376,7 @@ function gameFrame(timestamp, generation) {
   state.renderer.render(state.scene, state.camera);
 }
 
-function showExplosion() {
-  if (state.exploding) return;
-  state.exploding = true;
-  const generation = state.gameGeneration;
-  $("#explosion-overlay").classList.remove("hidden");
-  state.camera.rotation.z = .18;
-  state.camera.position.x -= Math.sin(state.yaw) * 1.1;
-  state.camera.position.z += Math.cos(state.yaw) * 1.1;
-  state.velocityY = 6.5;
-  state.onGround = false;
+function playExplosionSound() {
   if (state.audio) {
     const duration = .3;
     const oscillator = state.audio.createOscillator();
@@ -1053,21 +1391,143 @@ function showExplosion() {
     oscillator.start();
     oscillator.stop(state.audio.currentTime + duration);
   }
+}
+
+function explodeSolo() {
+  if (state.gameMode !== "solo" || state.roundResolving || state.gameStatus !== "playing") return;
+  const holder = state.bombHolder === "self"
+    ? state.localAvatar
+    : state.npcs[Number(String(state.bombHolder).replace("npc-", ""))];
+  if (!holder) return;
+  state.roundResolving = true;
+  state.exploding = true;
+  state.bombHolder = null;
+  updateBombUI();
+  const localDeath = holder === state.localAvatar;
+  $("#explosion-overlay p").textContent = localDeath ? "YOU GOT BOOMED" : `${holder.userData.name || "BOT"} GOT BOOMED`;
+  $("#explosion-overlay span").textContent = localDeath ? "Cartoon physics. Zero hard feelings." : "That was a very dramatic handoff.";
+  $("#explosion-overlay").classList.remove("hidden");
+  playExplosionSound();
+  beginRagdoll(holder, holder === state.localAvatar, false);
   setTimeout(() => {
-    if (generation !== state.gameGeneration) return;
-    if (state.running) {
-      $("#explosion-overlay").classList.add("hidden");
-      state.camera.rotation.z = 0;
-      state.exploding = false;
-      if (state.gameMode === "solo") {
-        state.round += 1;
-        state.timeLeft = 19 + Math.random() * 8;
-        state.bombHolder = `npc-${Math.floor(Math.random() * Math.max(1, state.npcs.length))}`;
-        $("#round-number").textContent = String(state.round).padStart(2, "0");
-        updateBombUI();
-      }
-    } else state.exploding = false;
-  }, 1650);
+    if (!state.running || state.gameMode !== "solo") return;
+    finishSoloRagdoll();
+  }, 2300);
+}
+
+function beginRagdoll(avatar, isLocal, authoritative = state.gameMode === "multi") {
+  if (!avatar || avatar.userData.ragdoll) return;
+  avatar.userData.ragdoll = true;
+  avatar.userData.moveTarget = 0;
+  avatar.userData.ragdollPhysics = authoritative ? null : {
+    vx: Math.sin(avatar === state.localAvatar ? state.yaw : avatar.rotation.y) * 6.2,
+    vy: 7.1,
+    vz: Math.cos(avatar === state.localAvatar ? state.yaw : avatar.rotation.y) * 6.2
+  };
+  if (isLocal) {
+    state.cameraMode = "third-person";
+    state.ragdoll = { authoritative };
+    $("#explosion-overlay p").textContent = "YOU GOT BOOMED";
+    $("#explosion-overlay span").textContent = "Cartoon physics. Zero hard feelings.";
+    $("#explosion-overlay").classList.remove("hidden");
+    state.localAvatar.visible = true;
+    state.localAvatar.position.set(state.camera.position.x, 0, state.camera.position.z);
+    state.localAvatar.userData.targetPosition = authoritative ? state.localAvatar.position.clone() : null;
+    state.localAvatar.rotation.y = state.yaw;
+    state.viewmodel.visible = false;
+    if (document.pointerLockElement === $("#game-world")) document.exitPointerLock?.();
+    $("#explosion-overlay").classList.add("ragdoll-active");
+    if (authoritative) playExplosionSound();
+  }
+}
+
+function updateRagdolls(delta) {
+  if (!state.scene) return;
+  const avatars = [...state.npcs, ...state.remotePlayers.values(), ...state.multiplayerNpcs.values()];
+  if (state.localAvatar?.userData.ragdoll) avatars.push(state.localAvatar);
+  avatars.forEach((avatar) => {
+    const physics = avatar.userData.ragdollPhysics;
+    if (!avatar.userData.ragdoll || !physics) return;
+    avatar.position.x += physics.vx * delta;
+    avatar.position.z += physics.vz * delta;
+    avatar.position.y += physics.vy * delta;
+    physics.vy -= 17 * delta;
+    physics.vx *= Math.exp(-.6 * delta);
+    physics.vz *= Math.exp(-.6 * delta);
+    if (avatar.position.y < 0) {
+      avatar.position.y = 0;
+      physics.vy = Math.max(0, physics.vy * -.16);
+    }
+  });
+}
+
+function updateThirdPersonCamera(delta) {
+  if (state.cameraMode !== "third-person" || !state.localAvatar) return;
+  const avatar = state.localAvatar;
+  const desired = new THREE.Vector3(
+    avatar.position.x + Math.sin(state.yaw) * 3.2,
+    avatar.position.y + 2.45,
+    avatar.position.z + Math.cos(state.yaw) * 3.2
+  );
+  state.camera.position.lerp(desired, 1 - Math.exp(-7 * delta));
+  state.camera.lookAt(avatar.position.x, avatar.position.y + .85, avatar.position.z);
+}
+
+function finishSoloRagdoll() {
+  const localWasRagdoll = state.localAvatar.userData.ragdoll;
+  const spawn = { x: -20, z: -20 };
+  state.localAvatar.userData.ragdoll = false;
+  state.localAvatar.userData.ragdollPhysics = null;
+  state.localAvatar.rotation.set(0, 0, 0);
+  state.localAvatar.visible = false;
+  state.localAvatar.position.set(spawn.x, 0, spawn.z);
+  state.localAvatar.userData.targetPosition = state.localAvatar.position.clone();
+  state.npcs.forEach((npc) => {
+    if (!npc.userData.ragdoll) return;
+    npc.userData.ragdoll = false;
+    npc.userData.ragdollPhysics = null;
+    npc.rotation.set(0, 0, 0);
+    npc.position.set(npc.userData.spawnX ?? npc.position.x, 0, npc.userData.spawnZ ?? npc.position.z);
+  });
+  if (localWasRagdoll) {
+    state.camera.position.set(spawn.x, 1.63, spawn.z);
+    state.camera.rotation.set(state.pitch, state.yaw, 0);
+    state.cameraMode = "first-person";
+  }
+  state.ragdoll = null;
+  state.exploding = false;
+  state.roundResolving = false;
+  $("#explosion-overlay").classList.add("hidden");
+  $("#explosion-overlay").classList.remove("ragdoll-active");
+  $("#explosion-overlay p").textContent = "YOU GOT BOOMED";
+  $("#explosion-overlay span").textContent = "Cartoon physics. Zero hard feelings.";
+  state.round += 1;
+  const possibleHolders = ["self", ...state.npcs.map((_, index) => `npc-${index}`)];
+  state.bombHolder = possibleHolders[Math.floor(Math.random() * possibleHolders.length)];
+  state.timeLeft = 19 + Math.random() * 8;
+  $("#round-number").textContent = String(state.round).padStart(2, "0");
+  updateBombUI();
+}
+
+function finishLocalRagdoll(spawn) {
+  if (state.gameMode === "solo") {
+    finishSoloRagdoll();
+    return;
+  }
+  const safeSpawn = spawn || { x: state.camera.position.x, z: state.camera.position.z };
+  state.localAvatar.userData.ragdoll = false;
+  state.localAvatar.userData.ragdollPhysics = null;
+  state.localAvatar.rotation.set(0, state.yaw, 0);
+  state.localAvatar.visible = false;
+  state.localAvatar.position.set(safeSpawn.x, 0, safeSpawn.z);
+  state.camera.position.set(safeSpawn.x, 1.63, safeSpawn.z);
+  state.camera.rotation.set(state.pitch, state.yaw, 0);
+  state.cameraMode = "first-person";
+  state.ragdoll = null;
+  state.exploding = false;
+  $("#explosion-overlay").classList.add("hidden");
+  $("#explosion-overlay").classList.remove("ragdoll-active");
+  updateBombUI();
 }
 
 function showTutorialStep() {
@@ -1117,6 +1577,7 @@ function playEmote(emote) {
 
 function leaveGame() {
   state.running = false;
+  state.gameStatus = "lobby";
   state.gameGeneration += 1;
   state.paused = false;
   document.exitPointerLock?.();
@@ -1142,10 +1603,15 @@ function showPause() {
 }
 
 document.addEventListener("pointerlockchange", () => {
-  if (state.running && state.currentScreen === "game" && !document.pointerLockElement && !state.paused) showPause();
+  if (document.pointerLockElement === $("#game-world")) {
+    state.mouseFree = false;
+    $("#mouse-free-hint").classList.add("hidden");
+    return;
+  }
+  if (state.running && state.gameStatus === "playing" && state.cameraMode === "first-person" && !state.paused && !state.mouseFree) showPause();
 });
 document.addEventListener("mousemove", (event) => {
-  if (!state.running || state.paused || document.pointerLockElement !== $("#game-world")) return;
+  if (!state.running || state.paused || state.cameraMode !== "first-person" || document.pointerLockElement !== $("#game-world")) return;
   state.yaw -= event.movementX * .0022;
   state.pitch -= event.movementY * .0022;
   state.pitch = Math.max(-1.35, Math.min(1.35, state.pitch));
@@ -1153,7 +1619,19 @@ document.addEventListener("mousemove", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (state.running && ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
-  if (event.code === "Escape" && state.running && !state.paused) {
+  if (event.code === "KeyV" && state.running && state.gameStatus === "playing" && state.cameraMode === "first-person" && !event.repeat) {
+    if (document.pointerLockElement === $("#game-world")) {
+      state.mouseFree = true;
+      $("#mouse-free-hint").classList.remove("hidden");
+      document.exitPointerLock?.();
+    } else {
+      state.mouseFree = false;
+      $("#mouse-free-hint").classList.add("hidden");
+      requestPointerLock();
+    }
+    return;
+  }
+  if (event.code === "Escape" && state.running && state.gameStatus === "playing" && !state.paused) {
     showPause();
     return;
   }
@@ -1231,6 +1709,8 @@ $("#save-look").addEventListener("click", async () => {
 document.querySelectorAll(".back-button").forEach((button) => button.addEventListener("click", () => setScreen(button.dataset.screen)));
 document.querySelector(".wordmark").addEventListener("click", (event) => { event.preventDefault(); setScreen("home"); });
 $("#leave-game").addEventListener("click", leaveGame);
+$("#lobby-start").addEventListener("click", beginRound);
+$("#lobby-leave").addEventListener("click", leaveGame);
 $("#pause-leave").addEventListener("click", leaveGame);
 $("#resume-button").addEventListener("click", () => {
   state.paused = false;
