@@ -13,6 +13,7 @@ const USERS_FILE = path.join(DATA_DIR, "users.json");
 const app = express();
 const httpServer = http.createServer(app);
 const io = new Server(httpServer);
+if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
 const sessionMiddleware = session({
   name: "dont-explode.sid",
   secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex"),

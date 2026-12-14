@@ -11,6 +11,12 @@ A small, browser-based first-person hot-potato parkour game. Play solo against b
 
 Use the **Your arena** selector to choose The Backrooms maze or Office After Hours. Create an account with an email and a password of at least eight characters to play multiplayer. Each map automatically places players into rooms of up to eight people.
 
+## Deploy to Render
+
+The included `render.yaml` configures a free Node web service. Use Render's Blueprint deploy flow with this repository: [Deploy Don't Explode to Render](https://render.com/deploy?repo=https://github.com/idontknowbrodude/dontexplode). After Render finishes provisioning, it will show the public game URL.
+
+The free demo supports multiplayer while the service is running, but its local account file is not durable and may be cleared when the instance restarts or redeploys. Durable accounts require moving storage to a persistent database or paid disk.
+
 ## Controls
 
 - **W A S D** to move, **mouse** to look, **Space** to jump, and **Shift** to sprint.
@@ -24,4 +30,4 @@ The optional **30-second tour** explains the basics. Beeps, flashing bomb lights
 
 Accounts are stored in `data/users.json` with bcrypt-hashed passwords; the data folder is ignored by Git. Login sessions use an HTTP-only cookie and are held in Express's in-memory session store. Multiplayer state and matchmaking are handled by Socket.IO in the running server process.
 
-This is a playable prototype, not a production account service: it does not verify email ownership, provide password recovery, or use a shared database/session store. For an internet deployment, set a persistent `SESSION_SECRET`, use HTTPS, and replace the local JSON file and in-memory sessions with durable services.
+This is a playable prototype, not a production account service: it does not verify email ownership, provide password recovery, or use a shared database/session store. For durable production hosting, use HTTPS and replace the local JSON file and in-memory sessions with durable services.
